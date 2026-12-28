@@ -20,10 +20,14 @@ button.sel{outline:4px solid var(--ink)}
 .tile{background:var(--card);padding:14px;margin:6px 0;border-radius:8px}.track{height:8px;border:0;border-top:10px solid;margin-bottom:10px}
 .track.c0{color:#d4364f;border-top-color:currentColor}.track.c1{border-top-color:#1f6fd0}.track.c2{border-top-color:#c98a00}.track.c3{border-top-color:#1f8a54}
 #time{font-size:2rem}
-</style></head><body><main id="app"></main>
+
+#qr{background:#fff;padding:16px;width:256px;margin:auto}</style></head><body><main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
-// Collez ici l'URL /exec de Google Apps Script
-const API = "";
+// Collez ici les deux valeurs de votre projet Supabase
+const SUPABASE_URL = "";
+const SUPABASE_KEY = ""; // clé publique "anon" ou "publishable", jamais la clé secrète
 const Q = [
 {l:1,t:"tf",q:"Before writing anything, you should check the theme and key dates of a call for papers.",o:["True","False"],a:[0],why:"Check the fit and every deadline first."},
 {l:1,t:"mc",q:"In which event do participants mainly learn by doing?",o:["Symposium","Workshop","Poster session"],a:[1],why:"A workshop is built on practice."},
@@ -36,127 +40,144 @@ const Q = [
 {l:3,t:"mc",q:"One person monopolises the Q&A. What do you do?",o:["Let them finish","Thank them and ask to continue after the session","End the Q&A at once"],a:[1],why:"Stay respectful and share questions fairly."},
 {l:3,t:"ms",q:"Which help a hybrid event include online participants? Select all.",o:["A second moderator","A good microphone","More slides","A backup plan"],a:[0,1,3],why:"Prepare people, sound and a plan B."}
 ];
-function run(db,m,pin){
-  const now=Date.now();
-  if(m.a==="host"){
-    if(m.pin!==pin)return{error:"Wrong PIN"};
-    if(m.do==="new")Object.assign(db,{g:now,i:-1,phase:"lobby",players:{}});
-    if(m.do==="next"){db.i++;db.phase=db.i<10?"question":"end";db.start=now}
-    if(m.do==="reveal")db.phase="reveal";
-  }
-  if(m.a==="join"&&!db.players[m.id]&&Object.keys(db.players).length<40)db.players[m.id]={name:String(m.name).slice(0,20),r:{}};
-  if(m.a==="answer"){
-    const p=db.players[m.id],s=(now-db.start)/1000;
-    if(p&&db.phase==="question"&&m.k===db.i&&!p.r[m.k]&&s<=63){
-      const pts=m.ok?Math.round(m.level*(100+50*Math.max(0,60-s)/60)):0;
-      p.r[m.k]=[pts,Math.round(Math.min(s,60)),m.pick];
-    }
-  }
-  return{...db,now};
-}
-const $=document.getElementById("app");
-const host=location.search.includes("host");
-let id=Math.random().toString(36).slice(2,10),name="",pin="",db,key,pick=[],end=0,sent=-1,armed=0;
+const $=document.getElementById("app"), host=location.search.includes("host");
 const el=(tag,text,cls,to=$)=>{const e=document.createElement(tag);e.textContent=text??"";if(cls)e.className=cls;to.append(e);return e};
 const btn=(text,fn,cls)=>{const b=el("button",text,cls);b.onclick=fn;return b};
-async function call(m){
-  let d;
-  if(API)d=await(await fetch(API,m&&{method:"POST",body:JSON.stringify(m)})).json();
-  else{
-    const x=JSON.parse(localStorage.getItem("live")||'{"g":0,"i":-1,"phase":"lobby","players":{}}');
-    d=run(x,m||{},"2026");
-    if(m&&!d.error)localStorage.setItem("live",JSON.stringify(x));
-  }
-  if(d.error)throw d.error;
-  return d;
-}
-async function send(m){
-  try{db=await call(m);draw()}catch(e){alert(typeof e==="string"?e:"Connection problem, try again.");key=null;sent=-1;if(e==="Wrong PIN")pin=""}
-}
-const ranking=()=>Object.entries(db.players).map(([pid,p])=>({pid,name:p.name,score:Object.values(p.r).reduce((t,a)=>t+a[0],0),good:Object.values(p.r).filter(a=>a[0]).length})).sort((a,b)=>b.score-a.score);
-function board(n){
-  const t=el("table");
-  ranking().slice(0,n).forEach((r,k)=>{const tr=t.insertRow();[["🥇","🥈","🥉"][k]||k+1,r.name,r.score+" pts",r.good+" correct"].forEach(v=>tr.insertCell().textContent=v)});
-}
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const keep=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const jitter=ms=>Math.random()*ms;
+let end=0;
 const answerText=q=>q.t==="fill"?q.a[0]:q.t==="order"?q.o.join(" → "):q.a.map(k=>q.o[k]).join(", ");
-function draw(){
-  const q=Q[db.i],ps=Object.values(db.players),count=ps.filter(p=>p.r[db.i]).length;
-  if(db.phase==="question")end=Date.now()+60000-(db.now-db.start);
-  if(host)return drawHost(q,ps,count);
-  const me=db.players[id],k=[db.g,db.i,db.phase,!!me,sent].join();
-  if(k===key)return;key=k;
-  $.innerHTML="";
-  if(!me){
-    el("h1","Academic Forum Quiz");
-    const n=el("input");n.placeholder="Your name";n.maxLength=20;n.value=name;n.oninput=()=>name=n.value;
-    btn("Join the game",()=>name.trim()&&send({a:"join",id,name:name.trim()}),"main");
-    return;
-  }
-  const score=ranking().find(r=>r.pid===id);
-  el("p",me.name+", "+score.score+" points");
-  if(db.phase==="lobby")return el("h2","You are in! Wait for the host to start.");
-  if(db.phase==="end"){el("h1","Final results");el("h2","Your rank: "+(ranking().findIndex(r=>r.pid===id)+1));return board(5)}
-  el("h2",q.q);
-  if(db.phase==="reveal"){
-    const a=me.r[db.i];
-    el("h1",a&&a[0]?"✅ Correct, +"+a[0]:"❌ No points");
-    el("p","Answer: "+answerText(q));el("p",q.why);return;
-  }
-  el("strong").id="time";
-  if(me.r[db.i]||sent===db.g+"-"+db.i)return el("h2","Answer sent. Wait for the others.");
-  pick=[];let input,bs=[];
-  if(q.t==="fill"){input=el("input");input.setAttribute("aria-label","Your answer")}
-  else (q.t==="order"?[2,0,3,1]:q.o.map((_,j)=>j)).forEach(j=>{bs[j]=btn(q.o[j],()=>{
-    if(q.t==="ms"||q.t==="order"){const p=pick.indexOf(j);p<0?pick.push(j):pick.splice(p,1)}else pick=[j];
-    bs.forEach((b,x)=>{const p=pick.indexOf(x);b.classList.toggle("sel",p>=0);b.textContent=(q.t==="order"&&p>=0?p+1+". ":"")+q.o[x]});
-  },"c"+j)});
-  btn("Send answer",()=>{
-    const v=input?input.value.trim().toLowerCase():"";
-    if(input?!v:!pick.length)return;
-    const ok=q.t==="fill"?q.a.includes(v):q.t==="order"?pick.join()==="0,1,2,3":[...pick].sort().join()===q.a.join();
-    sent=db.g+"-"+db.i;
-    const m={a:"answer",id,k:db.i,ok,level:q.l,pick:input?[]:pick};
-    draw();send(m);
-  },"main");
-}
-function drawHost(q,ps,count){
-  $.innerHTML="";
-  const act=(label,what)=>btn(label,()=>send({a:"host",pin,do:what}),"main");
-  el("h1","Host dashboard");
-  el("p",ps.length+" players"+(q?", question "+(db.i+1)+" of "+Q.length+", "+count+" answered":""));
-  if(db.phase==="lobby"){el("h2",ps.map(p=>p.name).join(", ")||"Waiting for players…");act("Start the game","next")}
-  if(db.phase==="question"){
-    el("h2",q.q);el("strong").id="time";
-    (q.o||[]).forEach((o,j)=>el("div",q.t==="order"?q.o[[2,0,3,1][j]]:o,"tile c"+j));
-    act("Show the answer","reveal");
-    if(ps.length&&count===ps.length||Date.now()>end+3000)send({a:"host",pin,do:"reveal"});
-  }
-  if(db.phase==="reveal"){
-    el("h2",q.q);el("p","Answer: "+answerText(q));
-    const right=ps.filter(p=>p.r[db.i]?.[0]).length;
-    el("p",right+" of "+ps.length+" correct");
-    if(q.o&&q.t!=="order")q.o.forEach((o,j)=>{
-      const n=ps.filter(p=>p.r[db.i]?.[2].includes(j)).length;
-      el("div",o+": "+n);el("div","","track c"+j).style.width=(ps.length?100*n/ps.length:0)+"%";
-    });
-    el("h2","Top 5");board(5);
-    act(db.i<Q.length-1?"Next question":"Show final results","next");
-  }
-  if(db.phase==="end"){
-    el("h2","Final leaderboard");board(40);
-    el("h2","Success by question");
-    Q.forEach((x,k)=>el("p",(k+1)+". "+x.q+" : "+(ps.length?Math.round(100*ps.filter(p=>p.r[k]?.[0]).length/ps.length):0)+"% correct"));
-  }
-  btn(Date.now()<armed?"Click again to erase":"New game (erases scores)",()=>{if(Date.now()<armed){armed=0;send({a:"host",pin,do:"new"})}else{armed=Date.now()+6000;draw()}});
+function table(rows){
+  const t=el("table");
+  rows.forEach((r,k)=>{const tr=t.insertRow();[k+1,r.name,r.score+" pts"].forEach(v=>tr.insertCell().textContent=v)});
 }
 setInterval(()=>{const t=document.getElementById("time");if(t)t.textContent=Math.max(0,Math.ceil((end-Date.now())/1000))+" s"},250);
-async function poll(){
-  try{db=await call();if(!host||pin)draw()}catch(e){}
-  setTimeout(poll,2500);
+
+function startHost(db){
+  const down=db.channel("quiz-state"),up=db.channel("quiz-up");
+  let S=load("host",{g:Date.now(),i:-1,phase:"lobby",start:0,players:{}});
+  const list=()=>Object.entries(S.players).map(([id,p])=>({id,name:p.name,score:Object.values(p.r).reduce((t,a)=>t+a[0],0)})).sort((a,b)=>b.score-a.score);
+  const count=()=>Object.values(S.players).filter(p=>p.r[S.i]).length;
+  function publish(){
+    const rows=list(),p={};
+    rows.forEach((r,k)=>p[r.id]=[r.score,k+1,S.players[r.id].r[S.i]?.[0]??null]);
+    down.send({type:"broadcast",event:"state",payload:{g:S.g,i:S.i,phase:S.phase,left:60000-(Date.now()-S.start),p,top:rows.slice(0,5)}});
+  }
+  function go(phase){
+    if(phase==="question"){S.i++;S.start=Date.now();end=S.start+60000;if(S.i>=Q.length)phase="end"}
+    S.phase=phase;keep("host",S);publish();draw();
+  }
+  up.on("broadcast",{event:"msg"},({payload:m})=>{
+    if(m.a==="join"&&!S.players[m.id]&&Object.keys(S.players).length<190)S.players[m.id]={name:String(m.name).slice(0,20),r:{}};
+    const p=S.players[m.id],q=Q[S.i];
+    if(m.a==="answer"&&p&&S.phase==="question"&&m.g===S.g&&m.k===S.i&&!p.r[S.i]){
+      const ok=q.t==="fill"?q.a.includes(m.v):q.t==="order"?m.pick.join()==="0,1,2,3":[...m.pick].sort().join()===q.a.join();
+      const left=Math.max(0,60000-(Date.now()-S.start));
+      p.r[S.i]=[ok?Math.round(q.l*(100+50*left/60000)):0,m.pick];
+    }
+    keep("host",S);
+  }).subscribe();
+  function draw(){
+    $.innerHTML="";const q=Q[S.i],rows=list();
+    el("h1","Host dashboard");
+    el("p",rows.length+" players"+(q?", question "+(S.i+1)+" of "+Q.length:""));
+    if(S.phase==="lobby"){
+      el("h2","Scan to join");
+      const url=location.href.split("?")[0],box=el("div");box.id="qr";
+      if(window.QRCode)new QRCode(box,{text:url,width:256,height:256});
+      el("p",url);el("p",rows.map(r=>r.name).join(", "));
+      btn("Start the game",()=>go("question"),"main");
+    }
+    if(S.phase==="question"){
+      el("h2",q.q);el("strong").id="time";el("p",count()+" answered");
+      (q.o||[]).forEach((o,j)=>el("div",q.t==="order"?q.o[[2,0,3,1][j]]:o,"tile c"+j));
+      btn("Show the answer",()=>go("reveal"),"main");
+    }
+    if(S.phase==="reveal"){
+      el("h2",q.q);el("p","Answer: "+answerText(q));
+      el("p",rows.filter(r=>S.players[r.id].r[S.i]?.[0]).length+" of "+rows.length+" correct");
+      if(q.o&&q.t!=="order")q.o.forEach((o,j)=>{
+        const n=Object.values(S.players).filter(p=>p.r[S.i]?.[1].includes(j)).length;
+        el("div",o+": "+n);el("div","","track c"+j).style.width=(100*n/(rows.length||1))+"%";
+      });
+      el("h2","Top 5");table(rows.slice(0,5));
+      btn(S.i<Q.length-1?"Next question":"Show final results",()=>go("question"),"main");
+    }
+    if(S.phase==="end"){
+      el("h2","Final leaderboard");table(rows);
+      btn("Download results (CSV)",()=>{
+        const a=document.createElement("a");
+        a.href=URL.createObjectURL(new Blob(["\ufeff"+rows.map((r,k)=>[k+1,'"'+r.name.replace(/"/g,'""').replace(/^[=+@-]/,"")+'"',r.score].join(";")).join("\n")],{type:"text/csv"}));
+        a.download="results.csv";a.click();
+      });
+    }
+    btn("New game (erases scores)",()=>{if(!confirm("Erase all scores?"))return;S={g:Date.now(),i:-1,phase:"lobby",start:0,players:{}};keep("host",S);publish();draw()});
+  }
+  end=S.start+60000;
+  let tick=0,seen="";
+  setInterval(()=>{
+    tick++;
+    if(S.phase==="question"&&(Date.now()>end+5000||count()&&count()===Object.keys(S.players).length))return go("reveal");
+    if(tick%5===0)publish();
+    const now=S.phase+Object.keys(S.players).length+"/"+count();
+    if(now!==seen&&(S.phase==="lobby"||S.phase==="question")){seen=now;draw()}
+  },1000);
+  draw();
 }
-if(host){
-  el("h1","Host dashboard");const p=el("input");p.type="password";p.placeholder="Host PIN";
-  btn("Open",()=>{pin=p.value;send({a:"host",pin})},"main");
+
+function startPlayer(db){
+  const down=db.channel("quiz-state"),up=db.channel("quiz-up");
+  const me=load("me",{id:Math.random().toString(36).slice(2,10),name:""});keep("me",me);
+  let S,key,pick=[],mine=null,joined=false,nextTry=0;
+  const send=m=>up.send({type:"broadcast",event:"msg",payload:m});
+  const join=()=>{send({a:"join",id:me.id,name:me.name});nextTry=Date.now()+8000+jitter(6000)};
+  down.on("broadcast",{event:"state"},({payload})=>{
+    S=payload;
+    if(S.phase==="question")end=Date.now()+S.left;
+    const p=S.p[me.id];
+    if(!p&&joined&&Date.now()>nextTry)setTimeout(join,jitter(3000));
+    if(p&&p[2]===null&&mine&&mine.g===S.g&&mine.k===S.i&&S.phase==="question"&&Date.now()>nextTry){send(mine);nextTry=Date.now()+8000+jitter(6000)}
+    draw();
+  }).subscribe();
+  function draw(){
+    const p=S?.p[me.id];
+    const sent=mine&&S&&mine.g===S.g&&mine.k===S.i;
+    const k=[S?.g,S?.i,S?.phase,!!p,joined,sent].join();
+    if(k===key)return;key=k;$.innerHTML="";
+    if(!joined){
+      el("h1","Academic Forum Quiz");
+      const n=el("input");n.placeholder="Your name";n.maxLength=20;n.value=me.name;
+      btn("Join the game",()=>{if(!n.value.trim())return;me.name=n.value.trim();keep("me",me);joined=true;join();draw()},"main");
+      return;
+    }
+    if(!p)return el("h2","Joining… keep this page open.");
+    el("p",me.name+", "+p[0]+" points");
+    if(S.phase==="lobby")return el("h2","You are in! Wait for the host to start.");
+    if(S.phase==="end"){el("h1","Your rank: "+p[1]);return table(S.top)}
+    const q=Q[S.i];el("h2",q.q);
+    if(S.phase==="reveal"){
+      el("h1",p[2]?"✅ Correct, +"+p[2]:"❌ No points");
+      el("p","Answer: "+answerText(q));el("p",q.why);return;
+    }
+    el("strong").id="time";
+    if(sent)return el("h2","Answer sent. Wait for the others.");
+    pick=[];let input,bs=[];
+    if(q.t==="fill"){input=el("input");input.setAttribute("aria-label","Your answer")}
+    else (q.t==="order"?[2,0,3,1]:q.o.map((_,j)=>j)).forEach(j=>{bs[j]=btn(q.o[j],()=>{
+      if(q.t==="ms"||q.t==="order"){const x=pick.indexOf(j);x<0?pick.push(j):pick.splice(x,1)}else pick=[j];
+      bs.forEach((b,y)=>{const x=pick.indexOf(y);b.classList.toggle("sel",x>=0);b.textContent=(q.t==="order"&&x>=0?x+1+". ":"")+q.o[y]});
+    },"c"+j)});
+    btn("Send answer",()=>{
+      const v=input?input.value.trim().toLowerCase():"";
+      if(input?!v:!pick.length)return;
+      mine={a:"answer",id:me.id,g:S.g,k:S.i,v,pick:[...pick]};
+      const m=mine;nextTry=Date.now()+8000+jitter(6000);
+      setTimeout(()=>send(m),jitter(4000));draw();
+    },"main");
+  }
+  draw();
 }
-poll();
+if(!SUPABASE_URL||!window.supabase)el("p","Setup needed: add the Supabase URL and key in index.html.");
+else (host?startHost:startPlayer)(supabase.createClient(SUPABASE_URL,SUPABASE_KEY));
 </script></body></html>
