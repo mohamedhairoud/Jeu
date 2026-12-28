@@ -170,7 +170,7 @@ function startPlayer(db){
       bs.forEach((b,y)=>{const x=pick.indexOf(y);b.classList.toggle("sel",x>=0);b.textContent=(q.t==="order"&&x>=0?x+1+". ":"")+q.o[y]});
     },"c"+j)});
     btn("Send answer",()=>{
-      const v=input?input.value.trim().toLowerCase():"";
+      const v=input?input.value.toLowerCase().replace(/[^a-z ]/g,"").trim():"";
       if(input?!v:!pick.length)return;
       mine={a:"answer",id:me.id,g:S.g,k:S.i,v,pick:[...pick]};
       const m=mine;nextTry=Date.now()+8000+jitter(6000);
