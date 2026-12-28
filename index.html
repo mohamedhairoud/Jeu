@@ -26,6 +26,7 @@ button.sel{outline:4px solid var(--ink)}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 // Collez ici les deux valeurs de votre projet Supabase
+const PIN = "4827"; // code gestionnaire
 const SUPABASE_URL = "";
 const SUPABASE_KEY = ""; // clé publique "anon" ou "publishable", jamais la clé secrète
 const Q = [
@@ -179,5 +180,13 @@ function startPlayer(db){
   draw();
 }
 if(!SUPABASE_URL||!window.supabase)el("p","Setup needed: add the Supabase URL and key in index.html.");
-else (host?startHost:startPlayer)(supabase.createClient(SUPABASE_URL,SUPABASE_KEY));
+else{
+  const start=()=>(host?startHost:startPlayer)(supabase.createClient(SUPABASE_URL,SUPABASE_KEY));
+  if(!host)start();
+  else{
+    el("h1","Host dashboard");
+    const n=el("input");n.type="password";n.inputMode="numeric";n.placeholder="Host PIN";
+    btn("Open",()=>{if(n.value===PIN)start();else{n.value="";n.placeholder="Wrong PIN"}},"main");
+  }
+}
 </script></body></html>
